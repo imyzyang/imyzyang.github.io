@@ -90,7 +90,7 @@ dialog{
   box-shadow:inset 0 -6px #edc78a,0 4px var(--ink),0 16px 44px #132e3d4d
 }
 dialog::backdrop{background:#0a312f63;backdrop-filter:blur(4px)}
-#close,#followClose{position:absolute;right:17px;top:17px;width:38px;height:38px;border-radius:50%;border-width:2px}
+#close{position:absolute;right:17px;top:17px;width:38px;height:38px;border-radius:50%;border-width:2px}
 h2{font-size:26px;letter-spacing:-.03em;margin:0 45px 17px 0;line-height:1.15}
 .how{display:grid;grid-template-columns:42px 1fr;gap:8px 14px;align-items:center;font-size:16px;line-height:1.3}
 .how img{width:42px;height:40px;object-fit:contain}
@@ -106,8 +106,8 @@ input{width:19px;height:19px;accent-color:#99552c;margin:0;cursor:pointer}
 #followCapy{width:100%;position:relative}
 #follow a{display:flex;gap:9px;align-items:center;justify-content:center;color:inherit;text-decoration:none;
   min-height:50px;transition:transform .19s ease-out,filter .2s}
-#follow a:focus-visible,#keepPlaying:focus-visible,#followClose:focus-visible{outline:3px solid #007b72;outline-offset:3px}
-#keepPlaying{margin:12px auto 0;padding:9px 17px;min-height:44px;font-size:16px;border-radius:14px}
+#follow a:focus-visible,#keepPlaying:focus-visible{outline:3px solid #007b72;outline-offset:3px}
+#keepPlaying{margin:12px auto 6px;padding:8px 17px;min-height:44px;font-size:16px;border-radius:16px;width:100%;border:2px solid #926542}
 #keepPlaying:hover{background:#f8e9ce}
 @media(max-height:435px){
   #follow{padding:14px 24px 11px}
@@ -189,16 +189,15 @@ input{width:19px;height:19px;accent-color:#99552c;margin:0;cursor:pointer}
     <label class="switch"><input type="checkbox" id="calm">Reduce motion</label>
     <button type="button" class="tray-action" id="reset">Reset the spring</button>
   </dialog>
-  <dialog id="follow" aria-labelledby="followTitle" aria-describedby="followMessage">
-    <button class="round" id="followClose" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5L19 19M19 5L5 19"/></svg></button>
+  <dialog id="follow" closedby="none" aria-labelledby="followTitle" aria-describedby="followMessage">
     <div class="portrait"><img id="followCapy" alt=""></div>
     <h2 id="followTitle">Enjoying Capy Springs?</h2>
     <p id="followMessage">Follow Prof. YZ on X to hear when new games are ready.</p>
-    <a class="tray-action" href="https://x.com/prof_yz" target="_blank" rel="noopener noreferrer" aria-label="Visit @prof_yz on X in a new tab">
+    <a id="visitProfile" class="tray-action" href="https://x.com/prof_yz" target="_blank" rel="noopener noreferrer" aria-label="Visit @prof_yz on X in a new tab">
       Visit @prof_yz on X
       <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16 16 4M5 4H16V15"/></svg>
     </a>
-    <button id="keepPlaying" type="button" autofocus>Keep playing</button>
+    <button id="keepPlaying" type="button" autofocus>Resume</button>
   </dialog>
 </main>
 <script>
@@ -494,7 +493,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   let treats=0, blossoms=[];
   // Pick one completed feeding per page load, including both endpoints.
   // Resetting the spring clears decorations without repeating the invitation.
-  const followAt = 6 + Math.floor(Math.random() * 61);
+  const followAt = 6 + Math.floor(Math.random() * 11);
   let sessionFeeds=0;
   const follow=$('follow');
   const dialogOpen=()=>$('tips').open || follow.open;
@@ -1079,7 +1078,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     $('hint').classList.add('quiet');
   }
   canvas.addEventListener('pointerdown',ev=>{
-    if(drags || ev.button>0)return;
+    if(dialogOpen() || drags || ev.button>0)return;
     const x=ev.clientX,y=ev.clientY;
     canvas.focus({preventScroll:true});cursor=null;
     if(canvas.hasPointerCapture && !canvas.hasPointerCapture(ev.pointerId) && ev.isTrusted)canvas.setPointerCapture(ev.pointerId);
@@ -1121,11 +1120,13 @@ window.addEventListener('DOMContentLoaded', async () => {
   });
   $('help').onclick=()=>{$('tips').showModal();drags=null};
   $('close').onclick=()=>$('tips').close();
-  $('followClose').onclick=$('keepPlaying').onclick=()=>follow.close();
-  for(const dialog of [$('tips'),follow])dialog.addEventListener('click',e=>{
-    if(e.target!==dialog)return;
-    const b=dialog.getBoundingClientRect();
-    if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)dialog.close();
+  // Prevent Escape and system dismissals even in browsers without closedby support.
+  follow.addEventListener('cancel',e=>e.preventDefault());
+  $('visitProfile').onclick=$('keepPlaying').onclick=()=>follow.close();
+  $('tips').addEventListener('click',e=>{
+    if(e.target!==e.currentTarget)return;
+    const b=e.currentTarget.getBoundingClientRect();
+    if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)e.currentTarget.close();
   });
   $('calm').onchange=()=>{reduced=$('calm').checked};
   $('reset').onclick=()=>{reset();$('tips').close();note('The spring is back to its original state.')};
