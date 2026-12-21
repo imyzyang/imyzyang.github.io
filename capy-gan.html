@@ -1,0 +1,803 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GAN Bakery</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#edb574;color:#593323;font:16px/1.45 ui-rounded,"Trebuchet MS",system-ui,sans-serif}
+main{position:relative;width:100%;height:100vh;height:100dvh;min-height:360px;overflow:hidden;user-select:none;touch-action:manipulation}
+main canvas{position:absolute;width:100%;height:100%}
+button{font:inherit;font-weight:bold;cursor:pointer;color:inherit;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+main button{position:absolute;transform:translate(-50%,-50%);border:0;background:transparent;border-radius:30%;padding:0}
+button:focus-visible{outline:3px solid #2c7365;outline-offset:3px}
+#live{position:absolute;clip-path:inset(100%)}
+dialog{width:min(94%,445px);max-height:90vh;overflow:auto;border:3px solid #713a28;background:#fff7dd;color:inherit;padding:24px;border-radius:26px;box-shadow:0 7px #59332265}
+dialog::backdrop{background:#4c3025a1;backdrop-filter:blur(4px)}
+h2,p{margin:0 0 13px}
+small{display:block;margin-top:16px}
+dialog button{border:2px solid #834c33;border-radius:24px;background:#ffdfa2;padding:5px 12px}
+#close{float:right}
+#stats{padding:14px;background:#ffe9bd;border-radius:16px;font-size:14px;margin-bottom:13px}
+#study{display:block;width:100%;background:#fff0c3;border-radius:16px;margin-bottom:12px}
+#stats div{display:flex;justify-content:space-between;margin-top:8px;gap:8px}
+meter{width:100%;display:block;height:16px;accent-color:#5e9580}
+label{display:flex;gap:8px;align-items:center;margin-bottom:12px;font-weight:bold;font-size:14px}
+input{width:18px;height:18px;accent-color:#57836b}
+details{margin:15px 0;font-size:14px}
+summary{font-weight:bold;cursor:pointer}
+.formula{font:16px Georgia,serif;background:#f8eacb;padding:13px;border-radius:12px;margin:10px 0;text-align:center}
+</style>
+</head>
+<body>
+<main aria-label="GAN Bakery">
+<canvas aria-hidden="true"></canvas>
+<span id="live" aria-live="polite"></span>
+</main>
+<dialog aria-labelledby="heading">
+<button id="close" aria-label="Close">✕</button>
+<h2 id="heading">Behind the buns</h2>
+<p>Tap the bun that differs from the original. Every guess earns a heart and trains both bakers.</p>
+<p>The <b>generator</b> starts with random numbers and makes a bun. The <b>discriminator</b> learns to tell original buns from copies. The generator then uses its feedback to make more convincing buns.</p>
+<canvas id="study" width="720" height="224" aria-label="Generated bun before and after training alongside the original"></canvas>
+<section id="stats">
+<b>Average probability of being original</b>
+<div>Original buns <strong id="real"></strong></div>
+<meter id="rm" min="0" max="100"></meter>
+<div>Generated buns <strong id="fake"></strong></div>
+<meter id="fm" min="0" max="100"></meter>
+</section>
+<p>With equally likely sources and a perfect match between the two distributions, the best discriminator estimates <b>50% for both.</b></p>
+<details>
+<summary>A little GAN mathematics</summary>
+<div class="formula">
+min<sub>G</sub> max<sub>D</sub> V(D,G)<br><br>
+= E<sub>x</sub>[log D(x)]<br>
++ E<sub>z</sub>[log(1 − D(G(z)))]
+</div>
+<p>This miniature GAN uses three numbers to control color, shape and facial details. Its generator shifts random samples, and its discriminator is a logistic classifier.</p>
+<p>Each round runs eight discriminator updates and one generator update using fresh samples. The generator uses the non-saturating training objective. The illustrations above hold the randomness fixed so you can see the change.</p>
+</details>
+<label><input type="checkbox" id="auto" checked>Serve the next pair automatically</label>
+<small>Inspired by <i>Generative Adversarial Nets</i><br>Goodfellow et al. · NeurIPS 2014</small>
+</dialog>
+<script>
+(()=>{
+const $=s=>document.querySelector(s),stage=$('main'),cv=$('canvas'),bg=document.createElement('canvas'),book=$('dialog')
+const {PI,sin,cos,min,max,abs,exp,random}=Math,TAU=PI*2,ink='#633723',cream='#fff6da',still=matchMedia('(prefers-reduced-motion: reduce)').matches
+let c,W,H,d,M,S,Y,B,P,F,X,A,plateY,compact,hover=-1,t=0,prev=0,positions=[]
+
+function at(x=0,y=0,z=1,r=0){
+ c.save()
+ c.translate(x,y)
+ c.scale(z,z)
+ c.rotate(r)
+}
+function end(){c.restore()}
+function paint(p,f,l,b){
+ if(f){c.fillStyle=f;c.fill(p)}
+ if(l){c.strokeStyle=l;c.lineWidth=b||2;c.stroke(p)}
+}
+function path(p,...rest){paint(new Path2D(p),...rest)}
+function oval(x,y,a,b,f,l,k,r=0){
+ let p=new Path2D()
+ p.ellipse(x,y,a,b,r,0,TAU)
+ paint(p,f,l,k)
+}
+function rect(x,y,a,b,r,f,l,k){
+ let p=new Path2D()
+ p.roundRect(x,y,a,b,r)
+ paint(p,f,l,k)
+}
+function g(y,z,...cols){
+ let p=c.createLinearGradient(0,y,0,z)
+ cols.forEach((a,i)=>p.addColorStop(i/(cols.length-1),a))
+ return p
+}
+function txt(str,x,y,size,f=ink,b=0,m=999){
+ c.font='bold '+size+'px "Trebuchet MS",Arial,sans-serif'
+ c.textAlign='center'
+ c.textBaseline='middle'
+ if(b){
+  c.strokeStyle=cream
+  c.lineWidth=b
+  c.strokeText(str,x,y,m)
+ }
+ c.fillStyle=f
+ c.fillText(str,x,y,m)
+}
+function star(x,y,z,f=cream){
+ at(x,y,z)
+ path('M0 -1Q.1 -.15 .78 0Q.12 .1 0 1Q-.12 .1 -.78 0Q-.1 -.1 0 -1',f)
+ end()
+}
+function heart(x,y,z){
+ at(x,y,z)
+ path('M0 13C-32 -7 -9 -22 0 -10C9 -22 32 -7 0 13Z',g(-12,12,'#ff9d9f','#ef5c68'),ink,2)
+ oval(-7,-6,3,2,'#ffead7',0,0,-.6)
+ end()
+}
+function pill(x,y,b,h,f=cream){
+ rect(x-b/2,y-h/2+4,b,h,h/2,'#c7804b',ink,2.6)
+ rect(x-b/2,y-h/2,b,h,h/2,f,ink,2.6)
+ path('M'+(x-b*.26)+' '+(y-h/2+4)+'h'+b*.52,0,'#ffffff99',2)
+}
+function berry(x,y,z){
+ at(x,y,z,.15)
+ path('M0 25C-11 25 -44 -25 -7 -21Q0 -24 7 -21C44 -25 11 25 0 25Z',g(-20,28,'#ff9580','#f24855','#d5323e'),ink,2.6)
+ for(let i of [-1,0,1])for(let j=0;j<3;j++)oval(i*(13-3*j),9*j-7,1.5,2.3,'#ffe998')
+ path('M0 -18Q-15 -32 -23 -16L-8 -17L-2 -10L5 -17L19 -13Q13 -30 0 -18','#7cb356',ink,2.3)
+ oval(-13,-11,4,2,'#fffed9',null,0,-.5)
+ end()
+}
+
+// The bakery and its surroundings.
+function scenery(){
+ let seed=348,R=()=> (seed=seed*16807%2147483647)/2147483647
+ let q=min(W/900,H/700),half=min(W*.35,H*.554)
+ rect(0,0,W,H,0,g(0,Y,'#df9864','#ffdaa0'))
+ for(let i=0;i<W;i+=63*q)rect(i,0,4*q,Y,0,'#b86d4b42')
+
+ at(M,0)
+ rect(-half-24*q,-90,half*2+48*q,Y+120,half*.51,'#9d593c','#7c442b',5)
+ rect(-half-13*q,-85,half*2+26*q,Y+120,half*.48,'#ffd58e')
+ rect(-half,-52,half*2,Y+120,half*.43,g(0,Y,'#8dd8de','#b9e8df','#fff5c6'))
+ let mask=new Path2D()
+ mask.roundRect(-half,-52,half*2,Y+120,half*.43)
+ c.clip(mask)
+
+ for(let i=0;i<18;i++){
+  let x=(R()*2-1)*half,y=Y*(.14+R()*.58),a=(15+R()*31)*q
+  for(let j=-2;j<3;j++)oval(x+j*a*.8,y-R()*9*q,a,a*(.24+R()*.51),'#fffcecbf')
+  oval(x,y+7*q,a*3.6,8*q,'#ffffeabb')
+ }
+ for(let j=0;j<3;j++)for(let i=-3;i<=3;i++){
+  oval(i*half*.43+(j%2)*46*q,Y*(1.02+j*.07),half*.53,Y*(.25+.21*R()),['#85c5af','#9cc579','#78ac62'][j])
+ }
+ for(let i=-4;i<5;i++){
+  at(i*half*.25,Y*(.83+.1*R()),q*(.65+R()*.6))
+  rect(-21,-22,42,43,1,'#fff0c8')
+  path('M-29 -21L0 -49L29 -21Z',i%2?'#cc6851':'#69928d')
+  rect(-12,-15,8,12,1,'#7b9998')
+  rect(4,-15,8,12,1,'#7b9998')
+  end()
+ }
+ for(let i=0;i<180;i++)oval((R()*2-1)*half,Y-Y*.19*R(),(7+R()*16)*q,12*q,['#9ac86b','#6daa61','#c5d976'][i%3])
+ for(let i of [-1,1])rect(i*half*.65-7*q,0,14*q,Y,1,'#ffdc99','#b77546',2*q)
+ end()
+
+ for(let side of [-1,1]){
+  at(side<0?0:W,0)
+  c.scale(-side,1)
+  let shelf=W*.5-half-13*q
+  for(let j=0;j<2;j++){
+   let y=Y*(.54+j*.4)
+   rect(-10,y,shelf+9,18*q,5*q,'#ab6541','#834729',2)
+   rect(-10,y,shelf+10,9*q,4*q,'#efaa67')
+   let n=max(2,Math.floor(shelf/(65*q)))
+   for(let i=0;i<n;i++){
+    at((i+.5)*shelf/n,y-3*q,min(q,shelf/n/60))
+    if(j===0&&side===1||j===1&&side===-1){
+     rect(-23,-63,46,61,11,'#fff0c8','#995734',2.5)
+     rect(-19,-50,38,44,8,i%2?'#d2694d':'#eeae3d')
+     rect(-25,-68,50,13,4,i%2?'#8fa87d':'#e88264','#9d593e',2)
+     rect(-16,-39,32,23,5,cream)
+     heart(0,-27,.51)
+     rect(-17,-47,4,19,2,'#fffaff85')
+    }else{
+     at(0,-17,1,(i-n/2)*.11)
+     rect(-22,-90,44,106,22,g(-90,16,'#ffda81','#df843c'),'#a85f38',2.5)
+     for(let k=0;k<3;k++)oval(-2,-73+20*k,15,4,'#fff0ad',0,0,-.44)
+     end()
+    }
+    end()
+   }
+   if((j===0&&side===-1)||(j===1&&side===1)){
+    rect(-3,y-32*q,shelf,32*q,6*q,'#bb7441','#92502d',2)
+    for(let i=0;i<shelf-8*q;i+=14*q)rect(i,y-30*q,8*q,27*q,3*q,'#d89250')
+   }
+  }
+  end()
+ }
+
+ let n=2*Math.floor(W/(146*q))+1,sw=W/n,drop=min(49*F,H*.066)
+ for(let i=0;i<n;i++){
+  let x=i*sw,f=i%2?'#fff1c9':'#e97569'
+  oval(x+sw/2,drop+7*q,sw*.505,sw*.31,'#82462955')
+  oval(x+sw/2,drop,sw*.505,sw*.31,f,'#ad5541',1.6*q)
+  rect(x,-1,sw+1,drop+1,0,f)
+  rect(x+4*q,0,sw-8*q,drop*.65,4,'#ffffff18')
+ }
+
+ for(let side of [-1,1]){
+  at(side===1?0:W,0,q)
+  c.scale(side,1)
+  for(let j=0;j<3;j++){
+   let x=15+48*j,len=173-j*30
+   path('M'+x+' 0q-11 76 5 '+len,0,'#557546',4)
+   for(let y=26;y<len;y+=22){
+    let a=R()>.5?1:-1
+    at(x-4+a*9,y,1,a*-.91)
+    path('M0 -15Q-24 0 0 24Q21 -3 0 -15',R()>.5?'#639855':'#8ab967','#467443',1.7)
+    path('M0 -9V13',0,'#bbd87e',1.6)
+    end()
+   }
+  }
+  end()
+ }
+
+ rect(0,Y-9*q,W,H,0,g(Y,H,'#ffd996','#efb278','#e29a5e'))
+ rect(0,Y-14*q,W,14*q,0,'#9e5634')
+ rect(0,Y-11*q,W,8*q,0,'#f8c57e')
+ for(let i=1;i<5;i++){
+  let y=Y+i*(H-Y)/5
+  rect(0,y,W,2*q,0,'#a65d384d')
+  rect(0,y+2*q,W,2*q,0,'#ffecaf70')
+ }
+ for(let i=0;i<240;i++){
+  let x=R()*W,y=Y+R()*(H-Y)
+  oval(x,y,(6+R()*70)*q,(.4+R()*1.5)*q,i%2?'#a3593630':'#fff3b94d')
+ }
+ for(let side of [-1,1]){
+  at(M+side*P,plateY+10*B,B,side*.057)
+  rect(-168,-70,336,153,14,'#98503a52')
+  rect(-168,-77,336,153,14,'#fff0c8','#a96043',2)
+  for(let i=-7;i<=7;i++)rect(i*22-5,-76,11,151,1,'#e5806652')
+  for(let i=-3;i<=3;i++)rect(-166,i*22-5,332,11,1,'#e5806660')
+  end()
+ }
+}
+
+function logo(){
+ let glyphs=[
+ [27,'M25 5C13 -7 0 3 0 17C0 35 19 37 26 28V18H16'],
+ [30,'M0 32L12 3Q15 -2 18 3L30 32M6 22H24'],
+ [25,'M0 32V1L25 32V1'],
+ [22,''],
+ [24,'M0 1V32C31 38 29 14 2 16C27 18 30 -5 0 1'],
+ [20,'M20 12V32M20 22C20 8 0 8 0 22C0 36 20 36 20 22'],
+ [19,'M0 0V32M0 25L17 11M8 20L19 32'],
+ [21,'M1 23L20 20C20 7 -1 9 0 23Q1 37 18 30'],
+ [15,'M0 12V32M0 22Q4 12 15 12'],
+ [20,'M0 11Q-2 39 20 27M20 11V32Q18 46 2 41']]
+ let u=compact?min(W/390,H/555):min((W-248*F)/340,H/470)
+ let y=compact?max(61,H*.092):H*.056
+ at(M,y,max(.15,u))
+ for(let [off,b,f] of [[3,16,ink],[0,15,ink],[1,9,'#d88441'],[-.8,7.8,cream]]){
+  let x=-164
+  glyphs.forEach(([a,p],i)=>{
+   at(x,off+sin(i*2),1,.035*cos(i))
+   if(p)path(p,0,i<3&&off<0?'#ffdf77':f,b)
+   end()
+   x+=a+12
+  })
+ }
+ for(let i of [-1,1]){
+  star(i*179,20,11,'#fff9bb')
+  star(i*168,3,5,'#fffedb')
+ }
+ end()
+ let message=shown?(picked===fake?'You spotted the copy!':'A clever copy!'):hint?clue():'Which bun is the copy?'
+ let yy=compact?min(H*.21,y+u*46+max(17,H*.03)):H*.206
+ txt(message,M,yy,min(24,max(15,H*.031)),ink,6,W*.9)
+}
+
+// The two capybara bakers.
+function capy(side,r){
+ let isG=side<0,happy=shown||t-pat[+!isG]<1
+ let z=A
+ at(M+side*X,Y,z)
+ oval(0,-34,104,47,'#ba713c',ink,4)
+ path('M-80 -58L-58 -70L-39 -34L37 -34L58 -70L80 -58L72 1H-72Z',isG?'#dc6856':'#62998a',ink,3)
+ at(0,-5+sin(r*1.9+side)*2-(happy?5:0),1,happy?side*.045:0)
+ for(let i of [-1,1]){
+  at(i*74,-116,1,i*(.45+.06*sin(r*2)))
+  oval(0,0,20,25,'#b76b35',ink,4)
+  oval(0,1,12,16,'#804329')
+  oval(0,6,10,10,'#ee9778')
+  end()
+ }
+ path('M-103 -40C-104 -69 -103 -93 -93 -111Q-76 -143 0 -142Q76 -143 93 -111C103 -93 104 -69 103 -40Q96 -9 0 -9Q-96 -9 -103 -40Z',g(-142,-12,'#ffd087','#e9a153','#c8793a'),ink,4.4)
+ for(let i of [-1,1]){
+  at()
+  c.scale(i,1)
+  oval(75,-48,15,8,'#f18b6b')
+  for(let j=0;j<3;j++)path('M'+(68+j*6)+' -46l2 -5',0,'#dc6853',1.8)
+  if(isG||happy)path(happy?'M43 -65Q55 -82 68 -66':'M43 -68Q55 -57 69 -69',0,'#47251b',5.5)
+  else{
+   oval(55,-68,6,8,'#4a271d')
+   oval(57,-71,2,2,'white')
+  }
+  path('M23 -106l6 -3M86 -78l3 -7M85 -39l8 2M82 -34l7 3',0,'#af6533',2.4)
+  end()
+ }
+ path('M-41 -38Q-43 -73 0 -74Q43 -73 41 -38Q37 -16 0 -18Q-37 -16 -41 -38',g(-74,-16,'#99512d','#a96438'),'#8d4a29',2)
+ for(let i of [-1,1])oval(12*i,-58,4,6,'#43241c',0,0,.48*i)
+ if(happy){
+  oval(0,-34,10,8,'#492820')
+  oval(0,-31,7,4,'#ff9688')
+ }else path('M0 -48V-39Q-8 -29 -15 -37M0 -39Q8 -29 15 -37',0,'#492820',3.5)
+
+ if(isG){
+  at(-4,-131,1,-.06)
+  path('M-56 8L-61 -22C-102 -33 -74 -80 -38 -65C-29 -100 28 -101 39 -65C77 -83 102 -29 59 -20L55 8Z',g(-85,10,'#fffef5','#fff5de','#eaccac'),ink,4)
+  path('M-41 -62Q-31 -53 -32 -39M39 -64Q27 -54 30 -39M0 -44V-29',0,'#e9c8a8',4)
+  rect(-59,-20,118,31,10,'#fffae5',ink,3.6)
+  heart(0,-5,.75)
+  end()
+ }else{
+  at(3,-125,1,.1)
+  path('M-77 -7C-100 -29 -61 -54 -19 -57L-17 -66Q-4 -75 5 -65L5 -56C43 -55 85 -41 83 -10Q79 7 54 7L-58 8Z',g(-64,9,'#b5dcac','#6da78c','#418273'),ink,4)
+  path('M-18 -54Q-51 -33 -44 -10M4 -54Q40 -33 35 -9',0,'#43796f',3)
+  rect(-66,-9,132,19,8,'#4b8272',ink,3.5)
+  path('M-62 0Q-8 -6 42 2Q18 23 -56 13Z','#609786',ink,3)
+  end()
+  at(55,-67,1,.05*sin(r))
+  path('M20 24L49 60',0,ink,17)
+  path('M20 24L49 60',0,'#ae7045',10)
+  oval(0,0,35,35,'#d1f4ef48',ink,4)
+  oval(0,0,30,30,0,'#ffd777',5)
+  path('M-22 -9Q-18 -22 -4 -23',0,'#fffdec',5)
+  end()
+ }
+ end()
+ for(let i of [-1,1]){
+  at(i*79,-7+sin(r*1.7+i)*1.5,1,.22*i)
+  oval(0,0,23,15,'#e69a50',ink,3.5)
+  path('M-6 12V5M5 12V6',0,ink,2.7)
+  end()
+ }
+ let text=shown?(isG?(picked===fake?'Learning!':'Fooled you!'):'I chose '+(dPick?'B':'A')):(isG?'Generator':'Discriminator')
+ let f=max(1,.64/z)
+ at(0,9,f)
+ pill(0,0,min(173,184/f),32,isG?'#ffdbbd':'#c9edcb')
+ txt(text,0,1,18,ink,0,min(156,166/f))
+ end()
+ end()
+}
+
+// Both original and generated samples share this renderer.
+function bun(k,v,x,y,z){
+ let [a,b,f]=v
+ let hue=[32,22,83,42,28,324][k]+a*29
+ let light=[78,54,64,68,65,82][k]
+ let sat=[99,57,50,95,79,75][k]
+ let color=i=>'hsl('+hue+','+sat+'%,'+(light+i)+'%)'
+ at(x,y,z)
+ c.scale(1-.12*b,.90+.17*b)
+ let dough=g(-120,2,color(13),color(2),color(-9),color(-18))
+ for(let i of [-1,1]){
+  at(i*(48+6*f),-98,1,i*(.24+f*.27))
+  c.scale(i,1)
+  if(k===0){
+   oval(0,-23,21,44,g(-68,5,color(10),color(-3)),ink,3.8)
+   oval(0,-27,10,30,'#ef9d92')
+  }else if(k===1||k===5){
+   path('M-25 6Q-18 -28 7 -52Q16 -57 23 16Z',color(2),ink,4)
+   path('M-11 -6L5 -33L13 -4Z','#f49687')
+  }else if(k===2){
+   oval(0,-10,28,27,color(5),ink,4)
+  }else if(k===4){
+   oval(0,-12,28,27,color(-3),ink,4)
+   oval(0,-12,16,15,'#ffcf9a')
+  }
+  end()
+ }
+ if(k===3){
+  at(0,-107,1,f*.5)
+  path('M-3 4Q-42 -46 -12 -40Q-6 -43 -1 -19Q11 -54 24 -38Q35 -23 4 5Z','#f9a63b',ink,3.5)
+  end()
+ }
+ path('M-101 -47C-104 -99 -59 -121 0 -121C59 -121 104 -99 101 -47Q100 2 0 2Q-100 2 -101 -47Z',dough,ink,4)
+ path('M-84 -71Q-73 -97 -41 -104',0,'#fff5cf8a',6)
+ oval(-31,-107,5,3,'#fff4d38a')
+ for(let i=0;i<22;i++){
+  let u=sin(i*7.18)*84,vv=-31-abs(cos(i*11.1))*57
+  if(abs(u)>70||vv< -83)oval(u,vv,1.6,1.3,'#91411d42')
+ }
+ if(k===0||k===5){
+  at(f*13,-116,.91,f*.32)
+  path('M-30 6Q-39 -7 -20 -13Q-25 -25 -4 -24L6 -37Q19 -32 17 -23Q32 -21 28 -12Q44 6 26 10Q-4 16 -30 6Z','#fffbeb',ink,3)
+  berry(0,-23,.87)
+  end()
+ }
+ if(k===4)oval(0,-43,38,27,'#ffdda9')
+ for(let i of [-1,1]){
+  at()
+  c.scale(i,1)
+  oval(63+f*7,-41,15,9,'#ef8a7aba')
+  if(k===2){
+   oval(51+10*f,-107,20,21,color(5))
+   oval(51+10*f,-107,15,16,'#fff6cb')
+   oval(51+10*f,-107,8,10,ink)
+   oval(54+10*f,-110,3,3,'white')
+  }else{
+   oval(42+f*13,-60,7,9,'#47271e')
+   oval(44+f*13,-64,2.6,2.6,'#fff9e3')
+  }
+  if(k===1||k===5)path('M72 -56l16 -5M73 -49l17 4',0,ink,2.5)
+  end()
+ }
+ if(k===3)path('M-18 -43Q0 -62 18 -43Q0 -24 -18 -43Z','#f59238',ink,2.5)
+ else if(k===2)path('M-29 -65Q0 -34 29 -65',0,ink,4.5)
+ else{
+  oval(0,-51,6.5,4,ink)
+  path('M0 -49V-43Q-10 -30 -17 -41M0 -43Q10 -30 17 -41',0,ink,3.6)
+ }
+ end()
+}
+
+// A small adversarial model trained directly in the browser.
+let start,k=0,batch=0,hearts=0,real,copy,fake,picked,dPick,shown=false,hint=false,pat=[-9,-9],mu,w,b,born=-3,reveal=-5,audio,sound=false
+const names=['Strawberry bunny','Cocoa kitten','Matcha frog','Honey chick','Caramel bear','Berry kitten']
+const vec=fn=>[0,1,2].map(fn)
+const noise=()=>vec(()=>.22*(random()-.5))
+const G=z=>z.map((x,j)=>x+mu[j])
+const D=x=>1/(1+exp(-x.reduce((v,a,i)=>v+a*w[i],b)))
+
+function train(){
+ // Eight discriminator updates with paired mini-batches.
+ for(let step=0;step<8;step++){
+  let dw=[0,0,0],db=0
+  for(let i=0;i<32;i++){
+   let x=noise(),y=G(noise()),u=1-D(x),v=D(y)
+   db+=u-v
+   for(let j=0;j<3;j++)dw[j]+=u*x[j]-v*y[j]
+  }
+  w=vec(j=>w[j]+.5*(dw[j]/32-.25*w[j]))
+  b+=.5*db/32
+ }
+ // A non-saturating generator update.
+ let signal=0
+ for(let i=0;i<32;i++)signal+=1-D(G(noise()))
+ mu=vec(j=>mu[j]+.25*w[j]*signal/32)
+}
+
+function stats(){
+ let main=c
+ c=$('#study').getContext('2d')
+ c.clearRect(0,0,720,224)
+ at(0,0,2)
+ c.lineCap=c.lineJoin='round'
+ for(let i=0;i<3;i++){
+  let x=60+120*i
+  bun(k,[start,mu,[0,0,0]][i],x,78,.45)
+  txt(['First try','Now','Original'][i],x,95,14)
+ }
+ end()
+ c=main
+ let r=0,f=0
+ for(let i=0;i<256;i++){
+  r+=D(noise())
+  f+=D(G(noise()))
+ }
+ for(let [selector,id,v] of [['#real','#rm',r],['#fake','#fm',f]]){
+  let result=Math.round(v*100/256)
+  $(selector).textContent=result+'%'
+  $(id).value=result
+ }
+ book.showModal()
+}
+function clue(){
+ let diff=vec(j=>abs(real[j]-copy[j]))
+ if(diff[0]>.25&&diff[0]>diff[2]*.65)return 'Compare the colors'
+ if(diff[1]>diff[2])return 'Compare the shapes'
+ return k===3?'Look at the little tuft':k===2?'Compare the eyes':'Look at the ears'
+}
+function announce(s){$('#live').textContent=s}
+function serve(reset=false){
+ if(reset){
+  batch=0
+  w=[0,0,0]
+  b=0
+  mu=vec(j=>[.91,.71,.87][j]*(k===0?[-1,-1,1][j]:j===1?-1:random()>.5?1:-1))
+  start=mu.slice()
+ }
+ real=noise()
+ copy=G(noise())
+ fake=random()<.5?0:1
+ hint=false
+ shown=false
+ born=t
+ buttons[2].setAttribute('aria-label','Hint')
+ for(let i=0;i<2;i++)buttons[i].setAttribute('aria-label','Choose bun '+(i?'B':'A'))
+ announce(names[k]+'. Batch '+(batch+1)+' of six. Choose the copy.')
+}
+function next(){
+ batch++
+ if(batch===6){
+  k=(k+1)%6
+  serve(true)
+ }else serve()
+}
+
+function ping(i,delay=0){
+ if(!audio||!sound)return
+ let o=audio.createOscillator(),v=audio.createGain(),u=audio.currentTime+delay
+ o.frequency.value=[261.63,329.63,392,440,523.25,659.25,784][i]
+ v.gain.setValueAtTime(0,u)
+ v.gain.linearRampToValueAtTime(.06,u+.025)
+ v.gain.exponentialRampToValueAtTime(.0001,u+1.55)
+ o.connect(v)
+ v.connect(audio.destination)
+ o.start(u)
+ o.stop(u+1.6)
+}
+
+function act(i){
+ if(i===5){stats();return}
+ if(i===4){
+  try{
+   if(!audio)audio=new (window.AudioContext||window.webkitAudioContext)()
+   sound=!sound
+   buttons[4].setAttribute('aria-pressed',sound)
+   if(sound){
+    audio.resume()
+    ping(1)
+    ping(4,.18)
+   }else audio.suspend()
+  }catch(e){
+   sound=false
+   announce('Sound unavailable')
+  }
+  return
+ }
+ if(i>=6){
+  pat[i-6]=t
+  ping(i===6?4:5)
+  return
+ }
+ if(i===3){
+  k=(k+1)%6
+  serve(true)
+  ping(2)
+  ping(4,.16)
+  return
+ }
+ if(shown){
+  if(t-reveal>.4)next()
+  return
+ }
+ if(i===2){
+  hint=!hint
+  ping(1)
+  announce(hint?clue():'Tap the copy')
+  return
+ }
+ picked=i
+ shown=true
+ reveal=t
+ hearts++
+ let a=D(copy),r=D(real)
+ dPick=a===r?(random()<.5?0:1):a<r?fake:1-fake
+ train()
+ buttons[2].setAttribute('aria-label','Next pair')
+ for(let j=0;j<2;j++)buttons[j].setAttribute('aria-label',(j===fake?'Copy':'Original')+'. Next pair')
+ announce((i===fake?'You spotted it! ':'A clever copy! ')+(fake?'B':'A')+' was the copy.')
+ ping(0)
+ ping(i===fake?2:1,.14)
+ ping(4,.31)
+ if(batch===5){
+  ping(5,.49)
+  ping(6,.74)
+ }
+}
+
+const buttons=['Bun A','Bun B','Hint','Switch recipe','Sound','How GANs work','Pet the generator','Pet the discriminator'].map((name,i)=>{
+ let el=document.createElement('button')
+ el.setAttribute('aria-label',name)
+ if(i>2)el.title=name
+ el.onclick=()=>act(i)
+ el.onpointerenter=()=>hover=i
+ el.onpointerleave=()=>hover=-1
+ el.onfocus=()=>hover=i
+ el.onblur=()=>hover=-1
+ stage.append(el)
+ return el
+})
+buttons[4].setAttribute('aria-pressed','false')
+$('#close').onclick=()=>book.close()
+book.onclick=e=>{
+ let r=book.getBoundingClientRect()
+ if(e.target===book&&(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom))book.close()
+}
+window.addEventListener('keydown',e=>{
+ if(book.open||e.repeat)return
+ if(e.key==='a'||e.key==='ArrowLeft')act(0)
+ if(e.key==='b'||e.key==='ArrowRight')act(1)
+})
+
+function fit(){
+ W=stage.clientWidth
+ H=stage.clientHeight
+ M=W/2
+ d=min(devicePixelRatio||1,2)
+ compact=H>550&&W/H<1.15
+ S=min(W/920,H/720)
+ F=min(1.28,max(.79,S))
+ A=min(W/745,H/815)
+ X=min(W*.323,H*.343)
+ B=min(W/785,H/748)
+ P=min(W*.246,H*.296)
+ Y=H*min(.51,.477+max(0,.9-W/H)*.09)
+ plateY=H*(W/H<.73?.735:.755)
+
+ function put(i,x,y,width,height,z=1){
+  positions[i]=[x,y,z]
+  Object.assign(buttons[i].style,{left:x+'px',top:y+'px',width:width+'px',height:height+'px'})
+ }
+ for(let i=0;i<2;i++){
+  put(i,M+(i*2-1)*P,plateY-B*43,336*B,238*B)
+  put(i+6,M+(i*2-1)*X,Y-A*89,203*A,194*A)
+ }
+ let u=min(F,(W-18)/338)
+ put(2,M-102*u,H-max(25,.068*H),113*u,44*u,u)
+ put(3,M+63*u,H-max(25,.068*H),184*u,44*u,u)
+ put(4,W-89*F,39*F,44*F,44*F,F)
+ put(5,W-35*F,39*F,44*F,44*F,F)
+
+ for(let el of [bg,cv]){
+  el.width=W*d
+  el.height=H*d
+  c=el.getContext('2d')
+  c.scale(d,d)
+  c.lineJoin=c.lineCap='round'
+  if(el===bg)scenery()
+ }
+}
+
+function recipe(){
+ let z=min(A*1.06,H*(compact?.00115:.00132))
+ at(M,Y-76*z,z)
+ rect(-101,-97,202,202,20,'#9d5731',ink,4)
+ rect(-101,-102,202,200,20,'#da8b48',ink,4)
+ rect(-92,-93,184,182,14,'#fff0c4','#93522f',2.6)
+ for(let i of [-1,1]){
+  oval(i*77,-77,4,4,'#bd8650')
+  star(67*i,-18,9,'#edaf42')
+ }
+ txt('Original',0,-68,22)
+ oval(0,34,63,11,'#dea46469')
+ bun(k,real,0,32,.5)
+ txt('Batch '+(batch+1)+' / 6',0,61,19)
+ end()
+}
+
+function plate(i,r){
+ let side=i*2-1,origin=i!==fake
+ let age=t-reveal,pop=shown&&picked===i?max(0,1-age*2):0
+ let y=plateY-(hover===i&&!shown?2*B:0)
+ at(M+side*P,y,B)
+ oval(0,19,161,54,'#8d412c50')
+ oval(0,11,160,54,'#e6be93',ink,3)
+ oval(0,1,160,57,cream,ink,3.5)
+ oval(0,0,149,48,0,i?'#e88176':'#62ad9b',5)
+ oval(0,0,126,35,'#efcaa0')
+ oval(0,3,126,33,'#fff1d2')
+ oval(0,2,101,21,'#bc6a3a63')
+ let bounce=still?0:Math.sin(min(1,(t-born)*2.8)*PI)*10
+ at(0,-2+bounce-pop*7,1+(hover===i&&!shown?.016:0))
+ bun(k,origin?real:copy,0,0,min(1.22,(plateY-Y-39*A)/(168*B)))
+ end()
+ if(shown){
+  let f=origin?'#ffe9ba':'#c6edb3'
+  pill(0,51,142,36,f)
+  txt(origin?'Original':'Copy',0,52,21)
+  if(!origin)for(let j=0;j<7;j++){
+   let a=age*2+j
+   star(126*cos(j*.9),-57+85*sin(j*.9),7+5*sin(a),'#fffbb2')
+  }
+ }else{
+  pill(0,51,51,36,i?'#ffcec4':'#c8e9d6')
+  txt(i?'B':'A',0,52,21)
+ }
+ end()
+}
+
+function extras(r){
+ let z=min(S,max(0,(M-P-179*B)/145))
+ if(z<.32)return
+ at(W-58*z,H-67*z,z,.1)
+ oval(4,41,80,32,'#93563665')
+ oval(0,34,80,31,cream,ink,3)
+ oval(-48,0,26,21,0,ink,15)
+ oval(-48,0,26,21,0,'#76b9a7',9)
+ path('M-50 -27Q-52 42 0 42Q52 42 50 -27Z',g(-30,42,'#abe2be','#6eb79f','#458477'),ink,3)
+ oval(0,-27,50,22,cream,ink,3)
+ oval(0,-25,43,16,'#b9703e')
+ path('M0 -13Q-34 -30 -18 -34Q-8 -37 0 -30Q8 -37 18 -34Q34 -30 0 -13',cream)
+ for(let i=0;i<3;i++){
+  at(i*20-18,-60+sin(r*2+i)*5,1,.09*sin(r+i))
+  path('M0 0C-20 -22 20 -28 0 -54',0,'#fffceb99',6)
+  end()
+ }
+ end()
+ at(54*z,H-64*z,z,-.12)
+ oval(0,46,78,23,'#99542c5c')
+ path('M-75 -12Q-73 50 0 50Q73 50 75 -12Z',g(-12,50,'#ffbd99','#d96554'),ink,4)
+ oval(0,-13,75,21,'#fff9da',ink,3)
+ path('M-64 -10Q-52 -39 -27 -33Q-5 -67 19 -37Q47 -38 59 -12Q7 9 -64 -10','#fff6dc','#cfa579',2)
+ at(22,-24,1,.52)
+ rect(-6,-110,12,74,5,'#bd7746',ink,3)
+ for(let j=0;j<3;j++)oval(0,-20,8+j*6,28,0,'#8f7661',2.4)
+ end()
+ for(let j=0;j<14;j++)oval(59+sin(j*18)*32,52+cos(j*7)*13,2+j%4,1.6+j%3,cream)
+ end()
+}
+
+function controls(){
+ at(62*F,39*F,F)
+ pill(0,0,89,44)
+ heart(-18,0,1)
+ txt(hearts,17,1,20,ink,0,35)
+ end()
+ for(let i=2;i<=5;i++){
+  let [x,y,z]=positions[i]
+  at(x,y-(hover===i?2:0),z)
+  pill(0,0,i===2?113:i===3?184:44,44,i===2?'#ffe29c':cream)
+  if(i===2){
+   if(shown)txt('Next  ›',0,1,19)
+   else{
+    path('M-34 5C-34 0 -41 0 -40 -6C-40 -17 -23 -17 -23 -6C-23 0 -29 0 -29 5Z','#ffbf43',ink,2.4)
+    path('M-34 9H-29',0,ink,2.6)
+    txt('Hint',11,1,18)
+   }
+  }
+  if(i===3){
+   path('M-77 -6H-73C-67 -6 -65 7 -59 7H-54M-58 3L-54 7L-58 11M-77 7Q-72 7 -69 3M-63 -4Q-60 -7 -54 -7M-58 -11L-54 -7L-58 -3',0,ink,2.5)
+   txt('Switch recipe',15,1,17,ink,0,124)
+  }
+  if(i===4){
+   path('M-13 -4L-8 -4L-1 -10V10L-8 4H-13Z',ink,ink,1.5)
+   path(sound?'M4 -5Q9 0 4 5M8 -9Q17 0 8 9':'M5 -4L13 4M5 4L13 -4',0,ink,2.6)
+  }
+  if(i===5)path('M0 10Q-4 6 -12 7V-9Q-5 -10 0 -6Q5 -10 12 -9V7Q4 6 0 10V-6',0,ink,2.4)
+  end()
+ }
+}
+
+function draw(){
+ let r=still?0:t
+ c.drawImage(bg,0,0,W,H)
+ for(let i=0;i<30;i++){
+  let x=(i*.618%1)*W,y=((i*.32+r*.025)%1)*Y
+  star(x+sin(i+r)*12,y,(1.4+sin(i+r))*3.6*S,'#fffbd9')
+ }
+ for(let i=0;i<2;i++){
+  let side=i*2-1
+  capy(side,r)
+  let age=t-pat[i]
+  if(age<1)heart(M+side*(X+87*A),Y-(133+70*age)*A,sin(age*PI)*1.4*A)
+ }
+ recipe()
+ plate(0,r)
+ plate(1,r)
+
+ if(shown&&t-reveal<1.5){
+  let p=(t-reveal)/1.5
+  for(let j of [-1,0,1]){
+   heart(M+(picked*2-1)*P+Math.sin(j*2.5+p)*65*B,plateY-(102+95*p-j*j*27)*B,sin(p*PI)*B*1.18)
+  }
+ }
+ extras(r)
+ logo()
+ controls()
+}
+function frame(u){
+ requestAnimationFrame(frame)
+ if(book.open||u-prev<25)return
+ t+=min(.075,(u-prev)/1000)
+ prev=u
+ if(shown&&$('#auto').checked&&t-reveal>2.65)next()
+ draw()
+}
+serve(true)
+fit()
+draw()
+window.addEventListener('resize',fit)
+requestAnimationFrame(frame)
+})()
+</script>
+</body>
+</html>

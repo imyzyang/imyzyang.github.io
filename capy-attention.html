@@ -1,0 +1,672 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Attention Pond</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#93ddd5;color:#533528;font:16px/1.45 ui-rounded,"Trebuchet MS",system-ui,sans-serif}
+main{position:relative;width:100%;height:100vh;height:100dvh;min-height:350px;overflow:hidden;touch-action:manipulation;user-select:none}
+canvas{position:absolute;width:100%;height:100%}
+button{font:inherit;font-weight:750;color:inherit;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+main button{position:absolute;transform:translate(-50%,-50%);border:0;border-radius:45%;background:transparent;padding:0}
+button:focus-visible{outline:3px solid #185e61;outline-offset:3px}
+dialog{width:min(92%,440px);max-height:90vh;overflow:auto;border:3px solid #764731;background:#fff8df;color:inherit;box-shadow:0 8px #693b2755;border-radius:28px;padding:23px}
+dialog::backdrop{background:#123f48a6;backdrop-filter:blur(4px)}
+h2{margin:0;font-size:25px}
+p{margin:12px 0}
+small{display:block;color:#77584a}
+dialog button{background:#e1edbd;border:1px solid #859d62;border-radius:14px;padding:8px}
+#close{float:right;width:36px;padding:4px;background:#ffe6be;border-color:#e7b98c}
+#sample{display:flex;gap:4px;margin:14px 0;flex-wrap:wrap}
+#sample button{flex:1;font-size:14px;padding:7px 4px}
+#sample [aria-pressed=true]{background:#275e54;color:#fff}
+#eq{padding:10px;background:#f8eacd;text-align:center;border-radius:14px;font-family:Georgia,serif;font-size:19px}
+#mix{font:27px system-ui;vertical-align:middle;-webkit-text-stroke:1px #643629}
+#live{position:absolute;clip-path:inset(100%)}
+.setting{display:flex;align-items:center;gap:8px;margin:15px 0;font-size:14px;font-weight:bold}
+input{accent-color:#397b62;width:18px;height:18px}
+</style>
+</head>
+<body>
+<main id="pond" aria-label="Attention Pond">
+<canvas aria-hidden="true"></canvas>
+<span id="live" aria-live="polite"></span>
+</main>
+<dialog id="guide">
+<button id="close" aria-label="Close">✕</button>
+<h2>Inside a bite</h2>
+<p>Feed Capy all five words to grow a lotus. Take as long as you like. Capy also enjoys a gentle pat.</p>
+<p><b>Try a word below.</b> Its <b>query</b> is compared with every word’s <b>key</b>, including its own. A higher score means a larger share of attention.</p>
+<div id="sample"></div>
+<div id="eq">softmax(QKᵀ / √2) V &nbsp; → &nbsp;<span id="mix">♥</span></div>
+<p>The <b>values</b> are fruit colors. Capy’s heart mixes them in the proportions shown above.</p>
+<p>This little example uses handpicked two-dimensional vectors and the paper’s self-attention formula. Percentages are rounded.</p>
+<label class="setting"><input type="checkbox" id="weights" checked> Show attention percentages</label>
+<small>Inspired by <i>Attention Is All You Need</i><br>Vaswani et al. (2017), §3.2.1</small>
+</dialog>
+<script>
+(()=>{
+const $=s=>document.querySelector(s),pond=$('main'),cv=$('canvas'),bg=document.createElement('canvas'),book=$('dialog')
+let c,w,h,d,s,mx,my,cs,ps,narrow,sky,places=[],t=0,prev=0,hover=-1
+const {sin,cos,PI,min,max,sqrt,exp}=Math,tau=2*PI,ink='#643b2b',milk='#fff8d9',still=matchMedia('(prefers-reduced-motion: reduce)').matches
+const save=(x=0,y=0,z=1,a=0)=>{c.save();c.translate(x,y);c.scale(z,z);c.rotate(a)},end=()=>c.restore()
+
+function paint(p,f,l,b){
+ if(f){c.fillStyle=f;c.fill(p)}
+ if(l){c.strokeStyle=l;c.lineWidth=b||2;c.stroke(p)}
+}
+function path(p,...r){paint(new Path2D(p),...r)}
+function oval(x,y,a,b,f,l,k,r=0){
+ let p=new Path2D()
+ p.ellipse(x,y,a,b,r,0,tau)
+ paint(p,f,l,k)
+}
+function box(x,y,a,b,r,f,l,k){
+ let p=new Path2D()
+ p.roundRect(x,y,a,b,r)
+ paint(p,f,l,k)
+}
+function grad(y,z,...cols){
+ let g=c.createLinearGradient(0,y,0,z)
+ cols.forEach((q,i)=>g.addColorStop(i/(cols.length-1),q))
+ return g
+}
+function label(txt,x,y,size,f=ink,line=0){
+ c.font='bold '+size+'px "Trebuchet MS",Arial,sans-serif'
+ c.textAlign='center'
+ c.textBaseline='middle'
+ if(line){c.lineWidth=line;c.strokeStyle=milk;c.strokeText(txt,x,y)}
+ c.fillStyle=f
+ c.fillText(txt,x,y)
+}
+function star(x,y,z,f=milk){
+ save(x,y,z)
+ path('M0 -1Q.1 -.13 .75 0Q.1 .1 0 1Q-.1 .1 -.75 0Q-.1 -.1 0 -1',f)
+ end()
+}
+function lotus(x,y,z,color='#fa91ae'){
+ save(x,y,z)
+ for(let i of [-2,2,0,-1,1]){
+  save(0,0,1,i*.56)
+  path('M0 3 Q-18 -10 0 -31 Q18 -10 0 3',grad(-31,2,'#fffcec',color,'#ed708e'),'#a7495b',1.5)
+  end()
+ }
+ oval(0,-4,9,5,'#ffcc49','#ac6152',1.3)
+ oval(-2,-6,4,1.6,milk)
+ for(let i of [-1,1]){
+  save()
+  c.scale(i,1)
+  path('M0 4Q-3 -10 -26 -9 Q-17 7 0 4',color,'#aa4c63',1.5)
+  end()
+ }
+ end()
+}
+function pad(x,y,z){
+ save(x,y,z)
+ oval(1,7,89,37,'#155f5952')
+ oval(0,3,86,35,'#429359','#22634c',3)
+ path('M-86 -1 C-85 -45 51 -46 79 -15 L62 -10 L84 -8 C108 42 -86 53 -86 -1Z',grad(-35,34,'#9ed060','#d9ee82','#96d85c'),'#366e43',2.6)
+ path('M-81 -6Q-69 -27 -13 -31M20 -31Q55 -28 68 -19',0,'#fbffb3',3)
+ path('M-67 17 Q-10 44 65 17 M-61 -16L-32 -8M54 22L28 13 M-43 25L-23 16',0,'#81bd4f',2)
+ for(let [u,v,r] of [[-56,-16,5],[-46,-19,2],[55,16,3]]){
+  oval(u,v,r,r*.82,'#87c36a')
+  oval(u,v-2,r*.83,r*.72,'#e5ffc9')
+  oval(u-1,v-3,r*.46,r*.3,'white')
+ }
+ end()
+}
+function scenery(){
+ let seed=65,R=()=> (seed=seed*16807%2147483647)/2147483647
+ let H=sky
+ c.fillStyle=grad(0,H,'#70caed','#c2eae9','#fff7c3')
+ c.fillRect(0,0,w,H+1)
+ for(let i=0;i<18;i++){
+  let x=R()*w,y=H*(.12+R()*.75),a=(12+R()*23)*s
+  for(let j=-3;j<=3;j++)oval(x+j*a*.7,y-a*R()*.3,a*1.22,a*(.1+R()*.7)*(1-Math.abs(j)/5),'#fffdec80')
+  oval(x,y+a*.36,a*4,a*.16,'#ffffeb9c')
+ }
+ save(w*.235,H,s)
+ path('M-245 0 Q-160 -19 -49 -100 L-24 -125 L0 -121 L17 -124 Q80 -54 216 0',grad(-126,0,'#78a2c3','#acd1d8'))
+ path('M-86 -74L-49 -100L-24 -125L0 -121L17 -124Q37 -101 68 -80L29 -95L37 -79L4 -106L-3 -92L-11 -105L-54 -69L-39 -96','#fff7ea')
+ end()
+ for(let j=0;j<3;j++){
+  let a=['#92c5c9','#68afb0','#46968d'][j]
+  for(let i=0;i<=w+3;i+=3){
+   let b=i/w,th=(.33+.14*cos(b*14+j)+.1*cos(b*23+1)+.026*sin(b*80))*(1-j*.26)*H
+   let y=H-th-R()*s*3
+   c.fillStyle=a
+   c.fillRect(i,y,4,H-y+2)
+   if(j){
+    let r=R()*15*s
+    path('M'+(i-5*s)+' '+(y+5*s)+'l'+(5*s)+' '+(-r-7*s)+'l'+(5*s)+' '+(r+7*s),a)
+   }
+  }
+ }
+ function bank(x,y,z){
+  save(x,y,Math.abs(z))
+  if(z<0)c.scale(-1,1)
+  for(let i=0;i<26;i++){
+   let u=i*10,v=10+R()*32+75*(1-i/26)
+   for(let j=0;j<4;j++){
+    save(u,-v+j*v*.21,v/90)
+    path('M-19 38L0 -10L19 38L0 33',i%2?'#308678':'#397974')
+    end()
+   }
+  }
+  for(let i=0;i<120;i++){
+   let u=R()*265,v=(1-u/270)*25+R()*10
+   oval(u,-v,10+R()*18,v,['#5ca459','#89bd61','#4a9961','#a8d567'][i%4])
+  }
+  oval(122,0,163,6,'#366f5f')
+  end()
+ }
+ bank(-8,H,min(s,w/740))
+ bank(w+8,H,-min(s,w/1010))
+ save(.825*w,H-1,min(s,w/720))
+ for(let i of [-1,1]){
+  box(32*i-4,-83,8,84,1,'#bd513a')
+  box(32*i-4,-13,8,14,1,'#343e42')
+ }
+ box(-48,-63,96,6,1,'#a54631')
+ box(-5,-80,10,20,1,'#7e3e2f')
+ path('M-53 -89Q0 -80 53 -89L46 -78Q0 -72 -46 -78Z','#ce5938')
+ path('M-57 -94Q0 -84 57 -94L53 -87Q0 -77 -53 -87Z','#384f4e')
+ oval(0,-1,72,5,'#407963')
+ end()
+ c.fillStyle=grad(H,h,'#a1e2cb','#59cec3','#56c7be','#229e9b')
+ c.fillRect(0,H,w,h-H)
+ let ref=document.createElement('canvas')
+ ref.width=bg.width
+ ref.height=Math.ceil(H*d)
+ ref.getContext('2d').drawImage(bg,0,0)
+ c.save()
+ c.globalAlpha=.22
+ for(let i=0;i<H-2;i+=3){
+  let a=sin(i*.6)*4+R()*8
+  c.drawImage(ref,0,(H-i-2)*d,w*d,2*d,a,H+i*1.5,w,5)
+ }
+ c.restore()
+ for(let i=0;i<360;i++){
+  let x=R()*w,y=H+R()*(h-H),a=R()*40*s+1
+  oval(x,y,a,(.2+R()*2)*s,i%3?'#e8ffe72e':'#1b889725')
+ }
+ for(let i=0;i<60;i++)oval(R()*w,H+R()*23*s,R()*42*s,1.1*s,'#fffee3a8')
+ for(let side of [-1,1]){
+  save(side<0?w:0,0)
+  c.scale(side,1)
+  let z=min(s,w/970)
+  save(0,0,z)
+  path('M-10 190Q40 103 128 82Q165 74 229 11Q154 62 123 65L97 60L69 6L79 69L-10 138','#60414a')
+  for(let i=0;i<250;i++){
+   let x=R()*301,y=(1-x/308)*(150*R()-24),r=10+R()*22
+   oval(x,y,r*1.3,r,['#d97389','#f993a5','#ffb2bd','#ffccd0'][min(3,Math.floor(R()*2+i/126))])
+  }
+  for(let i=0;i<75;i++){
+   let x=R()*307,y=(1-x/325)*R()*145
+   save(x,y,.3+R()*.9,R()*3)
+   for(let j=0;j<5;j++){
+    c.rotate(tau/5)
+    oval(0,-6,4.5,6,i%2?'#ffe2dc':'#ffb7c4')
+   }
+   oval(0,0,2.5,2.5,'#eb8282')
+   end()
+  }
+  end()
+  save(0,h,min(s,w/1020))
+  for(let i=0;i<50;i++){
+   let x=R()*184,y=R()*52
+   oval(x,-y*(1-x/184),32,18,'#167464')
+  }
+  for(let i=0;i<66;i++){
+   save(R()*139,14,.5+R(),R()*2.3-1.15)
+   path('M0 0Q-30 -48 0 -100Q19 -45 0 0',['#256e56','#388c53','#66af52','#acce53'][i%4])
+   path('M0 0Q-8 -44 0 -76',0,'#d6f18b75',1.7)
+   end()
+  }
+  pad(160,-24,.82)
+  pad(61,-70,.78)
+  lotus(73,-78,1.72)
+  lotus(153,-28,.95)
+  end()
+  end()
+ }
+}
+function title(){
+ let letters={
+ A:[28,'M0 30L11 3Q14 -3 17 3L28 30M5 21H22'],
+ t:[13,'M6 2V24Q6 31 14 29M0 11H13'],
+ e:[21,'M1 21L20 18C19 5 -1 7 0 21Q1 35 18 28'],
+ n:[18,'M0 11V30M0 19C3 8 18 7 18 19V30'],
+ i:[1,'M0 11V30M0 0V.1'],
+ o:[20,'M10 10C-3 10 -3 30 10 30C23 30 23 10 10 10Z'],
+ P:[21,'M0 30V1C28 -5 28 23 0 18'],
+ d:[20,'M20 -1V30M20 21C20 7 0 7 0 21C0 34 20 33 20 21'],
+ ' ':[8,'']}
+ let stack=h>555&&w<1.22*h,y=stack?max(62,h*.102):h*.056
+ let z=stack?min(w/462,(h*.192-y-14)/40):min(max(65,w-232*places[6][2])/420,h/460)
+ save(mx,y,z)
+ for(let [a,b,f] of [[2.5,15,ink],[0,14,ink],[1,8,'#eeb36b'],[-.5,7.2,milk]]){
+  let x=-193
+  for(let u of 'Attention Pond'){
+   let [q,p]=letters[u]
+   save(x,a+sin(x),1,sin(x)*.045)
+   if(p)path(p,0,f,b)
+   end()
+   x+=q+12
+  }
+ }
+ for(let i of [-1,1]){
+  star(i*217,20,10,'#fffeca')
+  star(i*207,5,5,'#fffbcc')
+ }
+ end()
+ let msg=next?'A lotus bloomed!':seen.size?'Feed '+(5-seen.size)+' more word'+(seen.size===4?'':'s')+' to grow a lotus':'Tap a word to feed Capy'
+ label(msg,mx,stack?min(y+z*44+h*.035,h*.203):h*.188,min(23,max(14,20*s)),ink,5)
+}
+function fruit(i,x,y,z=1,a=0){
+ save(x,y,z,a)
+ if(i===0){
+  oval(0,0,29,25,grad(-24,25,'#ffdb4a','#ffa120','#f67c18'),ink,3)
+  for(let j=0;j<6;j++)oval(8+sin(j*4)*9,11+cos(j)*6,1.4,1.4,'#d86620')
+ }else if(i===1){
+  path('M0 29 C-14 29 -47 -22 -9 -23Q0 -25 9 -23C45 -22 15 29 0 29',grad(-20,29,'#ff8e72','#ff4254','#dc2d49'),ink,3)
+  for(let u of [-1,0,1])for(let v=0;v<3;v++)oval(u*(14-3*v),v*10-6,1.5,2.3,'#ffe794')
+  path('M-1 -22Q-16 -35 -22 -16L-7 -19L-1 -11L7 -19L20 -15Q14 -35 -1 -22','#75bf4e',ink,2.6)
+ }else if(i===2){
+  path('M0 -20C-33 -34 -39 14 -6 24Q0 30 6 24C39 14 33 -34 0 -20',grad(-21,23,'#ffe2a9','#ffac9d','#fa7198'),ink,3)
+  path('M-1 -19Q11 -12 6 4',0,'#e67165',2.5)
+ }else if(i===3){
+  for(let [u,v] of [[-14,-10],[12,-10],[1,18],[-10,6],[12,6],[0,-8]]){
+   oval(u,v,12,12,grad(v-11,v+10,'#d6a3ff','#9553c7'),ink,2.6)
+   oval(u-4,v-4,3,2,'#ffe7ff')
+  }
+ }else{
+  path('M0 -20C-37 -33 -32 14 -11 24Q-4 26 0 23Q7 27 14 23C33 8 35 -33 0 -20',grad(-22,25,'#eaff75','#aadc43','#76bc32'),ink,3)
+ }
+ if(i!==3)oval(-14,-9,6,3.4,'#fff9cecc',0,0,-.66)
+ path('M0 -19L-3 -32',0,ink,3)
+ if(i!==1){
+  path('M-2 -24Q1 -42 24 -36Q17 -18 -2 -24','#74b93f',ink,2.8)
+  path('M1 -25L14 -32',0,'#467631',1.6)
+ }
+ end()
+}
+function heart(x,y,z,f){
+ save(x,y,z)
+ path('M0 10C-27 -7 -8 -20 0 -10C8 -20 27 -7 0 10',f,milk,2)
+ end()
+}
+function rings(x,y,z,r){
+ for(let i=0;i<3;i++){
+  let a=(r*.32+i/3)%1
+  c.save()
+  c.globalAlpha*=1-a
+  oval(x,y,z*(1+a*.48),z*(.19+a*.107),0,'#edfff0',2.35)
+  c.restore()
+ }
+}
+function capy(r,eat,pet){
+ save(mx,my,cs)
+ oval(0,6,146,30,'#207e7855')
+ rings(0,2,139,r)
+ save(0,3*sin(r*1.76)-pet*13-9*eat,1,pet*.055)
+ oval(0,-18,131,37,'#aa602e',ink,4)
+ for(let i of [-1,1]){
+  save(i*80,-120,1,i*(.47+.09*sin(r*2)+.25*eat))
+  oval(0,0,21,26,'#bb723b',ink,4)
+  oval(0,1,13,17,'#804329')
+  oval(0,7,11,11,'#ed9381')
+  end()
+ }
+ let face='M-114 -28C-119 -48 -104 -66 -103 -85C-96 -139 -53 -144 0 -144C53 -144 96 -139 103 -85C104 -66 119 -48 114 -28Q106 11 0 10Q-106 11 -114 -28Z'
+ path(face,grad(-144,8,'#ffca7c','#e9a056','#c87839'),ink,4.5)
+ path('M-87 -105Q-67 -139 -11 -137M22 -136Q54 -136 74 -119',0,'#ffda8a',4)
+ for(let i of [-1,1]){
+  save()
+  c.scale(i,1)
+  oval(81,-45,17,9,'#f78b6f')
+  for(let j=0;j<3;j++)path('M'+(72+7*j)+' -42l3 -6',0,'#db6858',2)
+  path(pet||eat?'M48 -64 Q60 -80 74 -66':'M47 -66 Q59 -57 74 -67',0,'#49261f',5.6)
+  path('M46 -89l9 -3 M86 -85l3 7 M92 -75l2 5 M26 -113l5 3 M99 -42l8 -2 M97 -36l8 2',0,'#b57036',3)
+  end()
+ }
+ path('M-47 -31C-50 -61 -27 -76 0 -75C27 -76 50 -61 47 -31Q45 -7 0 -10Q-45 -7 -47 -31',grad(-74,-9,'#99522e','#aa6438'),'#8e4828',2)
+ for(let i of [-1,1])oval(14*i,-57,4.2,6.6,'#43241c',0,0,.48*i)
+ if(eat){
+  oval(0,-30,12,5+9*eat,'#4c261e')
+  oval(0,-26+6*eat,7,4,'#ff9688')
+ }else path('M0 -45V-35Q-9 -24 -18 -33M0 -35Q9 -24 18 -33',0,'#492820',3.6)
+ oval(0,-143,32,6,'#97442160')
+ fruit(0,2,-166,1.03,.09*sin(r*1.5)+eat*.2)
+ for(let i of [-1,1]){
+  save(i*78,-5-eat*13,1,i*.23)
+  oval(0,0,25,15,'#dd904a',ink,3.6)
+  path('M-7 12v-7M4 14V7',0,ink,3.2)
+  end()
+ }
+ end()
+ oval(0,17,134,11,'#68d5c5')
+ path('M-143 1Q-123 13 -96 10T-36 11T27 10T93 11T144 1',0,'#fffddc',4)
+ oval(-8,24,54,2,'#eaffefbf')
+ oval(87,20,22,2,'#fffedd')
+ end()
+}
+function duck(x,y,z,r){
+ save(x,y,z)
+ oval(4,4,40,7,'#257b7255')
+ rings(4,2,38,r)
+ save(0,2*sin(r*2),1,.05*cos(r*2))
+ path('M-27 -17C-52 -56 7 -66 5 -29L4 -22Q24 -14 35 -25Q44 4 0 3Q-40 3 -27 -17',grad(-48,3,'#fff595','#ffc329'),ink,3.2)
+ path('M-32 -34Q-56 -34 -42 -25Q-34 -20 -26 -27Z','#ff8b38',ink,2.2)
+ oval(-19,-36,3.3,4,ink)
+ oval(-11,-28,5,3,'#ff9680')
+ path('M0 -12Q8 -4 20 -14',0,'#db8c2d',2.7)
+ end()
+ oval(4,3,36,2,milk)
+ end()
+}
+
+// Each phrase has five tokens with illustrative query relationships.
+const phrases=[
+ ['Attention is all you need','40444'],
+ ['Capy loves a warm bath','14044'],
+ ['Small waves carry pink petals','14434'],
+ ['Clouds drift above the pond','14044'],
+ ['Two koi swim in circles','11424'],
+ ['Warm tea tastes like spring','11214'],
+ ['Little frogs sing at dusk','11242'],
+ ['Every ripple finds a friend','12041'],
+ ['Moonlight turns the pond silver','31313'],
+ ['Soft rain wakes the lilies','14241'],
+ ['Fresh fruit makes Capy happy','13431']
+]
+let phrase=0,words,seen=new Set(),query=0,last=-9,pat=-9,quack=-9,next=0,count=0,blooms=[],waves=[],bites=[],sound=false,ac
+const colors=['#ffa413','#ff3865','#ff98a2','#a15fe8','#a2df41']
+
+// Scaled dot-product self-attention, with RGB vectors as values.
+function attention(k){
+ let match=+phrases[phrase][1][k]
+ let keys=words.map((_,i)=>[1.7*cos(i*tau/5),1.7*sin(i*tau/5)])
+ let q=keys[k].map((x,j)=>.41*x+.73*keys[match][j])
+ let a=keys.map(([x,y])=>exp((x*q[0]+y*q[1])/sqrt(2)))
+ let sum=a.reduce((x,y)=>x+y)
+ a=a.map(v=>v/sum)
+ let rgb=[1,3,5].map(j=>Math.round(a.reduce((v,p,i)=>v+p*parseInt(colors[i].slice(j,j+2),16),0)))
+ return {a,f:'rgb('+rgb+')'}
+}
+function lesson(k){
+ let {a,f}=attention(k)
+ $('#mix').style.color=f
+ Array.from($('#sample').children).forEach((el,i)=>{
+  el.innerHTML=words[i]+'<br>'+Math.round(a[i]*100)+'%'
+  el.setAttribute('aria-pressed',k===i)
+ })
+}
+function note(i,delay=0){
+ if(!sound||!ac)return
+ let o=ac.createOscillator(),g=ac.createGain(),u=ac.currentTime+delay
+ o.frequency.value=[293.66,329.63,369.99,440,493.88,587.33,659.26,739.99][i]
+ g.gain.setValueAtTime(0,u)
+ g.gain.linearRampToValueAtTime(.075,u+.03)
+ g.gain.exponentialRampToValueAtTime(.0001,u+1.9)
+ o.connect(g)
+ g.connect(ac.destination)
+ o.start(u)
+ o.stop(u+2)
+}
+function announce(msg){$('#live').textContent=msg}
+function change(){
+ phrase=(phrase+1)%phrases.length
+ words=phrases[phrase][0].split(' ')
+ seen.clear()
+ next=0
+ query=0
+ last=-9
+ bites=[]
+ $('#sample').replaceChildren()
+ words.forEach((u,i)=>{
+  buttons[i].setAttribute('aria-label','Feed '+u)
+  let b=document.createElement('button')
+  b.onclick=()=>lesson(i)
+  $('#sample').append(b)
+ })
+ lesson(0)
+ announce(words.join(' '))
+}
+function click(i){
+ if(i===5){note(3);change();return}
+ if(i===6){
+  try{
+   if(!ac){
+    let Audio=window.AudioContext||window.webkitAudioContext
+    if(!Audio){announce('Sound unavailable');return}
+    ac=new Audio()
+   }
+   sound=!sound
+   buttons[i].setAttribute('aria-pressed',sound)
+   if(sound){
+    ac.resume()
+    note(2)
+    note(5,.22)
+   }else ac.suspend()
+  }catch(e){sound=false;announce('Sound unavailable')}
+  return
+ }
+ if(i===7){lesson(query);book.showModal();return}
+ if(i===8){pat=t;note(4);note(6,.18);return}
+ if(i===9){quack=t;note(1);note(3,.12);return}
+ if(next)return
+ query=i
+ last=t
+ seen.add(i)
+ let mix=attention(i)
+ bites.push({...mix,i,t})
+ note(i)
+ note(i+3,.57)
+ buttons[i].setAttribute('aria-label','Feed '+words[i]+' again')
+ announce(words[i]+'. '+seen.size+' of 5 words fed.')
+ if(seen.size===5){
+  next=t+2.5
+  count++
+  blooms.push({f:mix.f,time:t+.6})
+  if(blooms.length>6)blooms.shift()
+  announce('Lotus '+count+' bloomed!')
+  ;[0,2,4,5,7].forEach((a,j)=>note(a,.68+j*.14))
+ }
+}
+const buttons=Array.from({length:10},(_,i)=>{
+ let el=document.createElement('button')
+ pond.append(el)
+ let name=['New phrase','Sound','How attention works','Pet Capy','Play with duck'][i-5]||'Word'
+ el.setAttribute('aria-label',name)
+ if(i>=5)el.title=name
+ el.onclick=()=>click(i)
+ el.onpointerenter=()=>hover=i
+ el.onpointerleave=()=>hover=-1
+ el.onfocus=()=>hover=i
+ el.onblur=()=>hover=-1
+ return el
+})
+buttons[6].setAttribute('aria-pressed','false')
+$('#close').onclick=()=>book.close()
+book.onclick=e=>{
+ let b=book.getBoundingClientRect()
+ if(e.target===book&&(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom))book.close()
+}
+cv.onpointerdown=e=>{
+ let rect=cv.getBoundingClientRect()
+ waves.push([e.clientX-rect.left,e.clientY-rect.top,t])
+ note(Math.floor(Math.random()*5))
+}
+function fit(){
+ w=pond.clientWidth
+ h=pond.clientHeight
+ d=min(devicePixelRatio||1,2)
+ mx=w/2
+ s=min(w/910,h/700)
+ narrow=w/h<1.04
+ sky=Math.round(h*(narrow?.28:.32))
+ my=h*(narrow?.48:.54)
+ cs=min(w/500,h/(narrow?840:695))
+ ps=narrow?min(w/606,h/930):min(w/988,h/704)
+ for(let canvas of [bg,cv]){
+  canvas.width=w*d
+  canvas.height=h*d
+  c=canvas.getContext('2d')
+  c.scale(d,d)
+  c.lineCap=c.lineJoin='round'
+  if(canvas===bg)scenery()
+ }
+ let step=min(w/5.4,223*ps)
+ function put(i,x,y,a,b,l=1){
+  places[i]=[x,y,l]
+  Object.assign(buttons[i].style,{left:x+'px',top:y+'px',width:a+'px',height:b+'px'})
+ }
+ for(let i=0;i<5;i++){
+  let x=narrow?mx+(i<3?i-1:i-3.5)*min(w*.31,ps*220):mx+(i-2)*step
+  let y=h*(narrow?(i<3?.631:.793):.768-.019*(i-2)**2)-(h<500?6:0)
+  put(i,x,y,ps*173,ps*112,ps)
+ }
+ let z=min(1.24,max(.83,s)),a=44*z
+ put(5,mx,h-max(25,.071*h),170*z,45*z,z)
+ put(6,w-1.97*a,.88*a,a,a,z)
+ put(7,w-.78*a,.88*a,a,a,z)
+ put(8,mx,my-85*cs,213*cs,198*cs)
+ put(9,mx+min(w*.382,cs*203),my-3*cs,83*cs,76*cs,cs)
+}
+function ui(i){
+ let [x,y,z]=places[i],b=i===5?82:22
+ save(x,y-(hover===i?2:0),z)
+ box(-b,-19,b*2,44,24,'#80583c',ink,2)
+ box(-b,-22,b*2,44,24,grad(-22,22,'#fffef0','#ffeabe'),ink,2.5)
+ if(i===5){
+  path('M-62 -7H-58C-51 -7 -52 7 -44 7H-40M-44 3L-40 7L-44 11M-62 7Q-57 7 -55 4M-49 -4Q-47 -7 -40 -7M-44 -11L-40 -7L-44 -3',0,ink,2.5)
+  label('New phrase',16,1,17)
+ }
+ if(i===6){
+  path('M-13 -4L-8 -4L-1 -10V10L-8 4H-13Z',ink,ink,1.5)
+  path(sound?'M4 -5Q9 0 4 5M8 -9Q17 0 8 9':'M5 -4L13 4M5 4L13 -4',0,ink,2.6)
+ }
+ if(i===7)path('M0 10Q-4 6 -12 7V-9Q-5 -10 0 -6Q5 -10 12 -9V7Q4 6 0 10V-6',0,ink,2.4)
+ end()
+}
+function draw(){
+ let r=still?0:t,age=t-last
+ c.drawImage(bg,0,0,w,h)
+ for(let i=0;i<48;i++){
+  let x=(i*.618%1)*w,y=sky+((i*73.2)%(h-sky))
+  star(x,y,(1+sin(i+r*1.3))*4*s,'#fffbd7')
+ }
+ waves=waves.filter(([x,y,o])=>{
+  let a=t-o
+  if(a>1.6)return false
+  c.save()
+  c.globalAlpha=1-a/1.6
+  oval(x,y,1+a*62,1+a*22,0,milk,2)
+  c.restore()
+  return true
+ })
+ let eat=0
+ for(let b of bites){
+  let a=t-b.t
+  if(a>.51&&a<1.1)eat=max(eat,Math.abs(sin((a-.51)*10.6)))
+ }
+ let pet=max(0,1-(t-pat)/1.2)
+ capy(r,eat,pet)
+ let [dx,dy,dz]=places[9]
+ duck(dx,dy+dz*(14-max(0,1-(t-quack))*Math.abs(sin((t-quack)*7))*33),dz,r)
+ if(pet)for(let i of [-1,0,1])heart(mx+cs*(104+i*27),my-cs*(140+(1-pet)*64-i*i*19),cs*pet,'#ff7591')
+ blooms.forEach(({f,time},i)=>{
+  if(t<time)return
+  let a=min(1,(t-time)*2)
+  let x=mx+cs*[-186,167,-202,198,-150,142][i]
+  let y=my+cs*[15,46,-45,-61,52,-83][i]
+  save(x,y+3*sin(i+r),a*cs)
+  pad(0,0,.48)
+  lotus(0,-5,1.1,f)
+  end()
+  if(t-time<1.5){
+   for(let j=0;j<7;j++){
+    let p=(t-time)/1.5
+    star(x+cos(j*tau/7)*p*62*cs,y-13*cs+sin(j*tau/7)*p*46*cs,7*cs*sin(p*PI),'#fff5a5')
+   }
+  }
+ })
+ for(let i=0;i<5;i++){
+  let [x,y,z]=places[i],lift=hover===i?6:0
+  save(x,y,z)
+  rings(0,22,87,r+i)
+  save(0,15+2.5*sin(r*1.5+i)-lift)
+  pad(0,0,1)
+  oval(0,-21,36,8,'#42743548')
+  let pop=i===query?min(1,age*2.2):1
+  fruit(i,0,-46-3*sin(2*r+i),pop*(hover===i?1.09:1),.08*sin(1.5*r+i))
+  label(words[i],0,5,words[i].length>7?24:27,'#234c30')
+  if(seen.has(i)){
+   oval(69,-24,15,15,'#fffbd6','#366e43',2.5)
+   path('M62 -24l5 5 9 -10',0,'#347244',4)
+  }
+  end()
+  end()
+ }
+ bites=bites.filter(b=>{
+  let a=t-b.t,p=min(1,a/.65)
+  if(a>2.6)return false
+  b.a.forEach((v,i)=>{
+   let [x,y,z]=places[i]
+   y-=34*z
+   let Y=my-32*cs,H=cs*(45+Math.abs(i-2)*13)
+   if(p<1){
+    let u=x+(mx-x)*p,j=y+(Y-y)*p-H*4*p*(1-p)
+    c.save()
+    c.globalAlpha=(1-p)*.88
+    path('M'+x+' '+y+'Q'+(x+mx)/2+' '+((y+Y)/2-2*H)+' '+mx+' '+Y,0,colors[i],1+v*13)
+    c.restore()
+    oval(u,j,ps*(4+v*22),ps*(4+v*22),colors[i],milk,2)
+    if(i===b.i)fruit(i,u,j,ps*.83*(1-p*p),p*1.6)
+   }
+   if(b===bites[bites.length-1]&&$('#weights').checked){
+    save(x,y+(h<500?95:100)*z,z)
+    c.globalAlpha=min(1,(2.6-a)*2)
+    label(Math.round(v*100)+'%',0,0,18,'#215348',5)
+    end()
+   }
+  })
+  if(a>.65&&a<2){
+   let u=(a-.65)/1.35
+   heart(mx-cs*(95+65*u),my-cs*(95+105*u),cs*sin(u*PI)*1.7,b.f)
+  }
+  return true
+ })
+ for(let i=0;i<24;i++){
+  let x=((i*.617+r*.017)%1)*w+sin(i+r)*22,y=((i*.341+r*.045)%1)*h
+  oval(x,y,s*6,s*3.5,'#ffcbce','#ffadb1',.6,i+r)
+ }
+ title()
+ save(places[6][2]*55,places[6][1],places[6][2])
+ box(-40,-21,80,42,22,'#fff6db',ink,2.5)
+ lotus(-16,9,.71)
+ label(count,18,1,count<100?19:15)
+ end()
+ for(let i=5;i<8;i++)ui(i)
+}
+function frame(u){
+ requestAnimationFrame(frame)
+ if(book.open||u-prev<25)return
+ t+=min(.075,(u-prev)/1000)
+ prev=u
+ if(next&&t>=next)change()
+ draw()
+}
+phrase=-1
+change()
+fit()
+draw()
+window.addEventListener('resize',fit)
+requestAnimationFrame(frame)
+})()
+</script>
+</body>
+</html>
